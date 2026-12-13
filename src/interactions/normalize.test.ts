@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { normalizeServerRequest, SKIP_QUESTION_OPTION_VALUE } from "./normalize.js";
+import { localizeNormalizedInteraction, normalizeServerRequest, SKIP_QUESTION_OPTION_VALUE } from "./normalize.js";
 
 test("normalizeServerRequest converts command approvals into a bridge-owned approval shape", () => {
   const normalized = normalizeServerRequest("item/commandExecution/requestApproval", {
@@ -48,6 +48,49 @@ test("normalizeServerRequest converts command approvals into a bridge-owned appr
       availableDecisions: ["accept", "acceptForSession", "decline", "cancel"]
     }
   });
+});
+
+test("normalizeServerRequest localizes bridge-owned interaction copy in English", () => {
+  const normalized = normalizeServerRequest("item/commandExecution/requestApproval", {
+    threadId: "thread-en",
+    turnId: "turn-en",
+    itemId: "item-en",
+    command: "npm test",
+    cwd: "C:\\workspace",
+    availableDecisions: ["accept", "acceptForSession", "decline", "cancel"]
+  }, "en");
+
+  assert.equal(normalized?.kind, "approval");
+  assert.equal(normalized?.title, "Codex requests command approval");
+  assert.equal(normalized?.subtitle, "Command approval");
+  assert.deepEqual(normalized?.decisionOptions.map((option) => option.label), [
+    "Approve",
+    "Always approve for this session",
+    "Decline",
+    "Cancel interaction"
+  ]);
+  assert.match(normalized?.detail ?? "", /Directory: C:\\workspace/u);
+});
+
+test("normalizeServerRequest rebuilds MCP form prompts in English", () => {
+  const interaction = normalizeServerRequest("mcpServer/elicitation/request", {
+    threadId: "thread-1",
+    turnId: "turn-1",
+    serverName: "deploy",
+    mode: "form",
+    requestedSchema: {
+      type: "object",
+      required: ["confirmed"],
+      properties: {
+        confirmed: { type: "boolean", title: "Confirm deployment" }
+      }
+    }
+  }, "en");
+
+  assert.equal(interaction?.kind, "questionnaire");
+  assert.equal(interaction?.title, "Codex needs more information");
+  assert.equal(interaction?.questions[0]?.question, "Provide Confirm deployment.\nChoose yes or no.\nThis field is required.");
+  assert.deepEqual(interaction?.questions[0]?.options?.map((option) => option.label), ["Yes", "No"]);
 });
 
 test("normalizeServerRequest preserves structured approval decision payloads", () => {
@@ -109,6 +152,27 @@ test("normalizeServerRequest preserves structured approval decision payloads", (
     },
     { key: "decline", kind: "decline", label: "拒绝", payload: { decision: "decline" } }
   ]);
+});
+
+test("English approval localization is idempotent and preserves network hosts", () => {
+  const normalized = normalizeServerRequest("item/commandExecution/requestApproval", {
+    threadId: "thread-1",
+    turnId: "turn-1",
+    itemId: "item-1",
+    command: "curl https://example.com",
+    availableDecisions: [{
+      applyNetworkPolicyAmendment: {
+        network_policy_amendment: { host: "example.com", action: "allow" }
+      }
+    }]
+  }, "en");
+
+  assert.equal(normalized?.kind, "approval");
+  const once = normalized?.decisionOptions[0]?.label;
+  const twice = normalized ? localizeNormalizedInteraction(normalized, "en") : null;
+  assert.equal(once, "Approve and save network rule (example.com)");
+  assert.equal(twice?.kind, "approval");
+  assert.equal(twice?.decisionOptions[0]?.label, once);
 });
 
 test("normalizeServerRequest converts permissions and questionnaire requests", () => {
